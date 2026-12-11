@@ -1,8 +1,12 @@
 import { useState } from 'react'
 import { theme } from './theme'
 import { ui } from './ui'
+import NotesGenerator from './NotesGenerator'
 
-export default function UploadPanel({ topics, onDone }) {
+const fade = 'radial-gradient(closest-side, black 88%, transparent 100%)'
+
+export default function UploadPanel({ topics, onDone, onGenerated }) {
+  const [mode, setMode] = useState('upload')
   const [chosen, setChosen] = useState(null)
   const [stage, setStage] = useState('idle')
   const [progress, setProgress] = useState(0)
@@ -28,6 +32,10 @@ export default function UploadPanel({ topics, onDone }) {
     return topics.find((x) => n.includes(x.id)) || topics[0]
   }
 
+  if (mode === 'generate') {
+    return <NotesGenerator onBack={() => setMode('upload')} onGenerated={onGenerated} />
+  }
+
   const t = chosen ? ui[chosen.lang].up : null
   const step = t ? t.steps[Math.min(Math.floor(progress / 25), t.steps.length - 1)] : ''
 
@@ -37,11 +45,7 @@ export default function UploadPanel({ topics, onDone }) {
         <img
           src="/logo.jpeg"
           alt="SynapseMap Ai"
-          style={{
-            width: 240,
-            WebkitMaskImage: 'radial-gradient(closest-side, black 88%, transparent 100%)',
-            maskImage: 'radial-gradient(closest-side, black 88%, transparent 100%)',
-          }}
+          style={{ width: 240, WebkitMaskImage: fade, maskImage: fade }}
         />
         <p style={{ opacity: 0.7, marginTop: 0 }}>Turn pages of notes into an interactive brain map.</p>
       </div>
@@ -96,6 +100,27 @@ export default function UploadPanel({ topics, onDone }) {
               <span style={{ opacity: 0.6, fontSize: 12 }}>{ui[x.lang].up.language}</span>
             </button>
           ))}
+
+          {onGenerated && (
+            <button
+              className="lift"
+              onClick={() => setMode('generate')}
+              style={{
+                width: '100%',
+                marginTop: 12,
+                padding: 14,
+                borderRadius: 10,
+                border: `1px solid ${theme.accent}`,
+                background: 'linear-gradient(135deg, #3b2f8f, #1f3a8a)',
+                color: 'white',
+                fontFamily: theme.font,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              ✨ Generate from my own notes (beta)
+            </button>
+          )}
         </>
       )}
 
@@ -157,7 +182,7 @@ export default function UploadPanel({ topics, onDone }) {
       )}
 
       <p style={{ opacity: 0.5, fontSize: 12, marginTop: 20 }}>
-        Prototype: this loads prepared sample notes.
+        Prototype: sample files load prepared notes. Generated topics are AI-made and should be checked.
       </p>
     </div>
   )

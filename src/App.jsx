@@ -5,6 +5,7 @@ import './effects.css'
 import SynapseNode from './SynapseNode'
 import SynapseEdge from './SynapseEdge'
 import NetworkComplete from './NetworkComplete'
+import ConceptList from './ConceptList'
 import BadgePop from './BadgePop'
 import DemoBar from './DemoBar'
 import CameraFollow from './CameraFollow'
@@ -41,6 +42,16 @@ function App() {
   const [splash, setSplash] = useState(true)
   const [started, setStarted] = useState(false)
   const [topicId, setTopicId] = useState(topics[0].id)
+    const [extra, setExtra] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('generatedTopics') || '[]')
+      return Array.isArray(saved)
+        ? saved.filter((x) => x && Array.isArray(x.nodes) && Array.isArray(x.mcq) && Array.isArray(x.written))
+        : []
+    } catch {
+      return []
+    }
+  })
   const [rawTab, setTab] = useState('notes')
   const [selected, setSelected] = useState(null)
   const [lit, setLit] = useState([])
@@ -65,7 +76,8 @@ function App() {
   })
 
   const tab = isMobile ? rawTab : rawTab === 'map' ? 'notes' : rawTab
-  const topic = topics.find((x) => x.id === topicId)
+    const allTopics = [...topics, ...extra]
+  const topic = allTopics.find((x) => x.id === topicId) || topics[0]
   const t = ui[topic.lang]
   const baseNodes = topic.nodes
 
@@ -104,6 +116,18 @@ function App() {
     setCelebrate(null)
   }
 
+  function addGenerated(tp) {
+    const next = [...extra, tp].slice(-5)
+    setExtra(next)
+    try {
+      localStorage.setItem('generatedTopics', JSON.stringify(next))
+    } catch {
+      // storage full or blocked, the topic just won't be remembered
+    }
+    changeTopic(tp.id)
+    setStarted(true)
+  }
+  
   function changeTopic(id) {
     setTopicId(id)
     setSelected(null)
@@ -249,7 +273,7 @@ function App() {
         fontFamily: 'inherit',
       }}
     >
-      {topics.map((x) => (
+      {allTopics.map((x) => (
         <option key={x.id} value={x.id}>
           {x.name}
         </option>
@@ -356,7 +380,9 @@ function App() {
             ))}
 
           {tab === 'diagram' &&
-            (topic.diagram.type === 'people' ? (
+            (topic.diagram.type === 'concepts' ? (
+              <ConceptList topic={topic} />
+            ) : topic.diagram.type === 'people' ? (
               <PeopleDiagram people={topic.diagram.people} timeline={topic.diagram.timeline} t={t} />
             ) : (
               <DiagramImage src={topic.diagram.src} hint={t.imgHint} />
@@ -438,6 +464,7 @@ function App() {
         >
           <UploadPanel
             topics={topics}
+            onGenerated={addGenerated}
             onDone={(id) => {
               changeTopic(id)
               setStarted(true)
