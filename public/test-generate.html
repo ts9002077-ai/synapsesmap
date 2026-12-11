@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Generator test</title>
+  <style>
+    body { font-family: sans-serif; background: #0b0b14; color: #fff; max-width: 720px; margin: 24px auto; padding: 0 16px; }
+    textarea, input, button { width: 100%; box-sizing: border-box; font-size: 16px; padding: 10px; margin-top: 8px; border-radius: 8px; border: 1px solid #3b3b6b; background: #1a1a2e; color: #fff; }
+    button { background: #7c5cff; border: none; cursor: pointer; font-weight: 600; }
+    pre { white-space: pre-wrap; word-break: break-word; background: #12122a; padding: 12px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h2>Generator test (temporary, remove before launch)</h2>
+  <input id="code" type="password" placeholder="Access code" />
+  <textarea id="text" rows="10" placeholder="Paste at least 200 characters of notes"></textarea>
+  <button id="go">Generate</button>
+  <p id="status"></p>
+  <pre id="out"></pre>
+
+  <script>
+    const go = document.getElementById('go')
+
+    go.addEventListener('click', async () => {
+      const status = document.getElementById('status')
+      const out = document.getElementById('out')
+      out.textContent = ''
+      status.textContent = 'Working... this can take up to a minute.'
+      go.disabled = true
+
+      try {
+        const res = await fetch('/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code: document.getElementById('code').value,
+            text: document.getElementById('text').value,
+          }),
+        })
+        const raw = await res.text()
+        status.textContent = 'HTTP ' + res.status
+        try {
+          out.textContent = JSON.stringify(JSON.parse(raw), null, 2)
+        } catch {
+          out.textContent = raw.slice(0, 600)
+        }
+      } catch (e) {
+        status.textContent = 'Network error'
+        out.textContent = String(e)
+      }
+
+      go.disabled = false
+    })
+  </script>
+</body>
+</html>
