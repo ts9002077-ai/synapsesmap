@@ -1,7 +1,72 @@
-const MODELS = [process.env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash-lite'].filter(Boolean)
+const MODELS = [
+  process.env.GEMINI_MODEL,
+  'gemini-3.8-flash',
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+].filter(Boolean)
 const MIN_CHARS = 200
 const MAX_CHARS = 6000
 const LEVELS = ['easy', 'medium', 'hard']
+
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    lang: { type: 'string', enum: ['en', 'ms'] },
+    summary: { type: 'array', items: { type: 'string' } },
+    nodes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          key: { type: 'string' },
+          label: { type: 'string' },
+          note: { type: 'string' },
+          importance: { type: 'integer' },
+        },
+        required: ['key', 'label', 'note', 'importance'],
+      },
+    },
+    edges: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { from: { type: 'string' }, to: { type: 'string' } },
+        required: ['from', 'to'],
+      },
+    },
+    mcq: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          node: { type: 'string' },
+          level: { type: 'string', enum: LEVELS },
+          question: { type: 'string' },
+          options: { type: 'array', items: { type: 'string' } },
+          answer: { type: 'integer' },
+        },
+        required: ['node', 'level', 'question', 'options', 'answer'],
+      },
+    },
+    written: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          node: { type: 'string' },
+          level: { type: 'string', enum: LEVELS },
+          question: { type: 'string' },
+          keywords: { type: 'array', items: { type: 'array', items: { type: 'string' } } },
+          need: { type: 'integer' },
+          modelAnswer: { type: 'string' },
+        },
+        required: ['node', 'level', 'question', 'keywords', 'need', 'modelAnswer'],
+      },
+    },
+  },
+  required: ['title', 'lang', 'summary', 'nodes', 'edges', 'mcq', 'written'],
+}
 
 function send(status, body) {
   return Response.json(body, { status })
@@ -31,31 +96,22 @@ function buildPrompt(notes) {
 
 Use ONLY facts that appear in the notes below. Do not add outside facts. Write everything in the same language as the notes.
 
-Return ONE JSON object with exactly this shape:
-{
-  "title": "short topic title, max 40 characters",
-  "lang": "en" or "ms" (the language of the notes; use "en" if it is neither English nor Malay),
-  "summary": ["5 to 7 short sentences summarising the notes"],
-  "nodes": [
-    { "key": "n1", "label": "concept name, max 28 characters", "note": "1 to 3 sentence explanation taken from the notes", "importance": 1 }
-  ],
-  "edges": [ { "from": "n1", "to": "n2" } ],
-  "mcq": [
-    { "node": "n1", "level": "easy", "question": "...", "options": ["...", "...", "...", "..."], "answer": 0 }
-  ],
-  "written": [
-    { "node": "n1", "level": "easy", "question": "...", "keywords": [["word or phrase", "synonym"], ["another key point"]], "need": 2, "modelAnswer": "..." }
-  ]
-}
+Return ONE JSON object with these fields:
+- "title": short topic title, max 40 characters
+- "lang": "en" or "ms" (the language of the notes; use "en" if it is neither English nor Malay)
+- "summary": 5 to 7 short sentences summarising the notes
+- "nodes": a list of concepts. Each has "key" (like "n1"), "label" (concept name, max 28 characters), "note" (1 to 3 sentence explanation taken from the notes) and "importance" (1, 2 or 3)
+- "edges": a list of links, each with "from" and "to" node keys
+- "mcq": a list of multiple choice questions. Each has "node", "level", "question", "options" (exactly 4 strings) and "answer" (the number 0 to 3 of the correct option)
+- "written": a list of written questions. Each has "node", "level", "question", "keywords" (a list of key points; each key point is a list of 1 to 4 lowercase words or short phrases), "need" (how many key points a passing answer must contain, at least 2) and "modelAnswer"
 
 Rules:
 - 8 to 10 nodes. Exactly one node has importance 3 (the main topic), 3 to 4 nodes have importance 2, the rest importance 1.
 - Edges show how concepts relate and flow from general to specific, or from cause to effect. Use 9 to 14 edges. Every node must have at least one edge. Never connect a node to itself.
-- 10 mcq questions, each with exactly 4 options and exactly one correct option. "answer" is the index 0 to 3 of the correct option, written as a number. Vary the position of the correct answer. Wrong options must be plausible but clearly wrong according to the notes.
+- 10 mcq questions with exactly one correct option. Vary the position of the correct answer. Wrong options must be plausible but clearly wrong according to the notes.
 - Levels are "easy", "medium" and "hard". Include at least 3 easy, 3 medium and 2 hard mcq questions.
-- 3 written questions: one "easy", one "medium", one "hard". Each has 3 to 5 key points in "keywords". Each key point is a list of 1 to 4 lowercase words or short phrases that show the student mentioned that point. "need" is how many key points a passing answer must contain (at least 2). "modelAnswer" is a short correct answer based on the notes.
+- 3 written questions: one "easy", one "medium", one "hard". Each has 3 to 5 key points.
 - Every question's "node" must be one of the node keys. Together the questions must cover every node at least once.
-- Output only the JSON, with no explanations and no code fences.
 
 NOTES:
 """
@@ -221,6 +277,42 @@ function validate(d) {
   }
 }
 
+async function attempt(model, useSchema, key, prompt) {
+  const generationConfig = { responseMimeType: 'application/json', temperature: 0.4, maxOutputTokens: 16384 }
+  if (useSchema) generationConfig.responseJsonSchema = SCHEMA
+
+  let res
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig }),
+      signal: AbortSignal.timeout(50000),
+    })
+  } catch {
+    return { kind: 'net' }
+  }
+
+  if (!res.ok) {
+    let detail = ''
+    try {
+      const err = await res.json()
+      detail = str(err && err.error && err.error.message, 160)
+    } catch {
+      detail = ''
+    }
+    return { kind: 'http', status: res.status, detail }
+  }
+
+  const data = await res.json()
+  const out = readModel(data)
+  const result = out.json ? validate(out.json) : { reason: 'could not read the answer as JSON' }
+  if (result.clean) return { kind: 'ok', topic: result.clean }
+
+  const preview = out.text.length > 300 ? out.text.slice(0, 160) + ' ... ' + out.text.slice(-120) : out.text
+  return { kind: 'bad', reason: `finish=${out.finish}; ${result.reason}`, preview }
+}
+
 export default {
   async fetch(request) {
     if (request.method !== 'POST') return send(405, { error: 'method_not_allowed' })
@@ -248,55 +340,41 @@ export default {
     if (text.length > MAX_CHARS) return send(400, { error: 'too_long', max: MAX_CHARS })
 
     const prompt = buildPrompt(text)
+    const started = Date.now()
+    const tried = []
     let sawRateLimit = false
     let badOutput = false
-    let lastStatus = 0
-    let lastDetail = ''
-    let lastReason = ''
     let lastPreview = ''
 
     for (const model of MODELS) {
-      let res
-      try {
-        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.4, maxOutputTokens: 16384 },
-          }),
-          signal: AbortSignal.timeout(50000),
-        })
-      } catch {
-        lastDetail = 'timeout or network error'
-        continue
+      if (Date.now() - started > 110000) {
+        tried.push('stopped: taking too long')
+        break
       }
 
-      if (res.ok) {
-        const data = await res.json()
-        const out = readModel(data)
-        const result = out.json ? validate(out.json) : { reason: 'could not read the answer as JSON' }
-        if (result.clean) return send(200, { ok: true, model, topic: result.clean })
+      let out = await attempt(model, true, key, prompt)
+      if (out.kind === 'http' && out.status === 400) {
+        tried.push(`${model} (with schema): 400 ${out.detail}`)
+        out = await attempt(model, false, key, prompt)
+      }
 
+      if (out.kind === 'ok') return send(200, { ok: true, model, topic: out.topic })
+
+      if (out.kind === 'net') {
+        tried.push(`${model}: timeout or network error`)
+      } else if (out.kind === 'http') {
+        tried.push(`${model}: ${out.status} ${out.detail}`)
+        if (out.status === 429) sawRateLimit = true
+      } else {
         badOutput = true
-        lastReason = `${model}: finish=${out.finish}; ${result.reason}`
-        lastPreview = out.text.length > 300 ? out.text.slice(0, 160) + ' ... ' + out.text.slice(-120) : out.text
-        continue
-      }
-
-      lastStatus = res.status
-      if (res.status === 429) sawRateLimit = true
-      try {
-        const err = await res.json()
-        lastDetail = str(err && err.error && err.error.message, 200)
-      } catch {
-        lastDetail = ''
+        tried.push(`${model}: ${out.reason}`)
+        lastPreview = out.preview
       }
     }
 
-    console.error('generate failed', lastStatus, lastDetail, lastReason)
-    if (badOutput) return send(502, { error: 'bad_ai', reason: lastReason, preview: lastPreview })
-    if (sawRateLimit) return send(429, { error: 'rate_limited' })
-    return send(502, { error: 'ai_error', detail: `${lastStatus} ${lastDetail}`.trim() })
+    console.error('generate failed', tried.join(' | '))
+    if (badOutput) return send(502, { error: 'bad_ai', tried, preview: lastPreview })
+    if (sawRateLimit) return send(429, { error: 'rate_limited', tried })
+    return send(502, { error: 'ai_error', tried })
   },
 }
