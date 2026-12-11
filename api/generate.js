@@ -11,6 +11,21 @@ function str(value, max) {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
 }
 
+function idOf(value) {
+  if (typeof value === 'number') return String(value)
+  return str(value, 20)
+}
+
+function toIndex(value) {
+  if (Number.isInteger(value)) return value
+  if (typeof value === 'string') {
+    const s = value.trim()
+    if (/^[0-3]$/.test(s)) return Number(s)
+    if (/^[a-d]$/i.test(s)) return s.toUpperCase().charCodeAt(0) - 65
+  }
+  return -1
+}
+
 function buildPrompt(notes) {
   return `You are helping a student turn study notes into an interactive concept map and quiz.
 
@@ -36,7 +51,7 @@ Return ONE JSON object with exactly this shape:
 Rules:
 - 8 to 10 nodes. Exactly one node has importance 3 (the main topic), 3 to 4 nodes have importance 2, the rest importance 1.
 - Edges show how concepts relate and flow from general to specific, or from cause to effect. Use 9 to 14 edges. Every node must have at least one edge. Never connect a node to itself.
-- 10 mcq questions, each with exactly 4 options and exactly one correct option. "answer" is the index 0 to 3 of the correct option. Vary the position of the correct answer. Wrong options must be plausible but clearly wrong according to the notes.
+- 10 mcq questions, each with exactly 4 options and exactly one correct option. "answer" is the index 0 to 3 of the correct option, written as a number. Vary the position of the correct answer. Wrong options must be plausible but clearly wrong according to the notes.
 - Levels are "easy", "medium" and "hard". Include at least 3 easy, 3 medium and 2 hard mcq questions.
 - 3 written questions: one "easy", one "medium", one "hard". Each has 3 to 5 key points in "keywords". Each key point is a list of 1 to 4 lowercase words or short phrases that show the student mentioned that point. "need" is how many key points a passing answer must contain (at least 2). "modelAnswer" is a short correct answer based on the notes.
 - Every question's "node" must be one of the node keys. Together the questions must cover every node at least once.
@@ -48,22 +63,33 @@ ${notes}
 """`
 }
 
-function readModelText(data) {
-  const parts =
-    data &&
-    data.candidates &&
-    data.candidates[0] &&
-    data.candidates[0].content &&
-    data.candidates[0].content.parts
-  if (!Array.isArray(parts)) return null
+function readModel(data) {
+  const cand = data && data.candidates && data.candidates[0]
+  const finish =
+    (cand && cand.finishReason) || (data && data.promptFeedback && data.promptFeedback.blockReason) || 'none'
+  const parts = cand && cand.content && cand.content.parts
+  if (!Array.isArray(parts)) return { json: null, finish, text: '' }
 
-  let text = parts.map((p) => p.text || '').join('').trim()
+  let text = parts
+    .filter((p) => !p.thought)
+    .map((p) => p.text || '')
+    .join('')
+    .trim()
   text = text.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim()
 
   try {
-    return JSON.parse(text)
+    return { json: JSON.parse(text), finish, text }
   } catch {
-    return null
+    const start = text.indexOf('{')
+    const end = text.lastIndexOf('}')
+    if (start >= 0 && end > start) {
+      try {
+        return { json: JSON.parse(text.slice(start, end + 1)), finish, text }
+      } catch {
+        return { json: null, finish, text }
+      }
+    }
+    return { json: null, finish, text }
   }
 }
 
@@ -83,42 +109,47 @@ function ensureLevels(list) {
 
 // Checks everything the AI returned and keeps only what the app can safely use
 function validate(d) {
-  if (!d || typeof d !== 'object') return null
-  if (!Array.isArray(d.nodes) || !Array.isArray(d.mcq)) return null
+  if (!d || typeof d !== 'object') return { reason: 'answer is not a JSON object' }
+  if (!Array.isArray(d.nodes) || !Array.isArray(d.mcq)) return { reason: 'nodes or mcq missing' }
 
   const nodes = []
   const seen = new Set()
   for (const n of d.nodes.slice(0, 14)) {
-    const key = str(n && n.key, 20)
+    const key = idOf(n && n.key)
     const label = str(n && n.label, 32)
     const note = str(n && n.note, 450)
     if (!key || !label || !note || seen.has(key)) continue
     seen.add(key)
-    nodes.push({ key, label, note, importance: [1, 2, 3].includes(n.importance) ? n.importance : 1 })
+    const imp = Number(n.importance)
+    nodes.push({ key, label, note, importance: [1, 2, 3].includes(imp) ? imp : 1 })
   }
 
   const mcq = []
   for (const q of d.mcq.slice(0, 14)) {
     const question = str(q && q.question, 300)
     const options = Array.isArray(q && q.options) ? q.options.map((o) => str(o, 200)) : []
+    const answer = toIndex(q && q.answer)
+    const node = idOf(q && q.node)
     if (!question || options.length !== 4 || options.some((o) => !o)) continue
     if (new Set(options).size !== 4) continue
-    if (!Number.isInteger(q.answer) || q.answer < 0 || q.answer > 3) continue
-    if (!seen.has(q.node)) continue
+    if (answer < 0 || answer > 3) continue
+    if (!seen.has(node)) continue
     mcq.push({
-      node: q.node,
+      node,
       level: LEVELS.includes(q.level) ? q.level : 'medium',
       question,
       options,
-      answer: q.answer,
+      answer,
     })
   }
 
   const written = []
-  for (const q of Array.isArray(d.written) ? d.written.slice(0, 5) : []) {
+  const rawWritten = Array.isArray(d.written) ? d.written : []
+  for (const q of rawWritten.slice(0, 5)) {
     const question = str(q && q.question, 300)
     const modelAnswer = str(q && q.modelAnswer, 600)
-    if (!question || !modelAnswer || !seen.has(q.node)) continue
+    const node = idOf(q && q.node)
+    if (!question || !modelAnswer || !seen.has(node)) continue
 
     const keywords = (Array.isArray(q.keywords) ? q.keywords : [])
       .map((g) =>
@@ -135,7 +166,7 @@ function validate(d) {
     need = Math.max(1, Math.min(need, keywords.length))
 
     written.push({
-      node: q.node,
+      node,
       level: LEVELS.includes(q.level) ? q.level : 'medium',
       question,
       keywords,
@@ -144,20 +175,23 @@ function validate(d) {
     })
   }
 
-  if (mcq.length < 6 || written.length < 3) return null
+  const diag = `nodes ${nodes.length}/${d.nodes.length}, mcq ${mcq.length}/${d.mcq.length}, written ${written.length}/${rawWritten.length}`
+  if (mcq.length < 6) return { reason: 'too few valid mcq (' + diag + ')' }
+  if (written.length < 3) return { reason: 'too few valid written (' + diag + ')' }
+
   ensureLevels(mcq)
   ensureLevels(written)
 
   const used = new Set([...mcq, ...written].map((x) => x.node))
   const keptNodes = nodes.filter((n) => used.has(n.key))
-  if (keptNodes.length < 4) return null
+  if (keptNodes.length < 4) return { reason: 'too few nodes with questions (' + diag + ')' }
   const keep = new Set(keptNodes.map((n) => n.key))
 
   const edges = []
   const edgeIds = new Set()
   for (const e of Array.isArray(d.edges) ? d.edges.slice(0, 40) : []) {
-    const from = e && e.from
-    const to = e && e.to
+    const from = idOf(e && e.from)
+    const to = idOf(e && e.to)
     if (!keep.has(from) || !keep.has(to) || from === to) continue
     if (edgeIds.has(from + '>' + to) || edgeIds.has(to + '>' + from)) continue
     edgeIds.add(from + '>' + to)
@@ -175,13 +209,15 @@ function validate(d) {
   if (summary.length === 0) summary = keptNodes.slice(0, 5).map((n) => n.note)
 
   return {
-    title: str(d.title, 40) || 'My notes',
-    lang: d.lang === 'ms' ? 'ms' : 'en',
-    summary,
-    nodes: keptNodes,
-    edges,
-    mcq,
-    written,
+    clean: {
+      title: str(d.title, 40) || 'My notes',
+      lang: d.lang === 'ms' ? 'ms' : 'en',
+      summary,
+      nodes: keptNodes,
+      edges,
+      mcq,
+      written,
+    },
   }
 }
 
@@ -216,6 +252,8 @@ export default {
     let badOutput = false
     let lastStatus = 0
     let lastDetail = ''
+    let lastReason = ''
+    let lastPreview = ''
 
     for (const model of MODELS) {
       let res
@@ -225,7 +263,7 @@ export default {
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.4, maxOutputTokens: 8192 },
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.4, maxOutputTokens: 16384 },
           }),
           signal: AbortSignal.timeout(50000),
         })
@@ -236,9 +274,13 @@ export default {
 
       if (res.ok) {
         const data = await res.json()
-        const clean = validate(readModelText(data))
-        if (clean) return send(200, { ok: true, model, topic: clean })
+        const out = readModel(data)
+        const result = out.json ? validate(out.json) : { reason: 'could not read the answer as JSON' }
+        if (result.clean) return send(200, { ok: true, model, topic: result.clean })
+
         badOutput = true
+        lastReason = `${model}: finish=${out.finish}; ${result.reason}`
+        lastPreview = out.text.length > 300 ? out.text.slice(0, 160) + ' ... ' + out.text.slice(-120) : out.text
         continue
       }
 
@@ -252,8 +294,8 @@ export default {
       }
     }
 
-    console.error('generate failed', lastStatus, lastDetail)
-    if (badOutput) return send(502, { error: 'bad_ai' })
+    console.error('generate failed', lastStatus, lastDetail, lastReason)
+    if (badOutput) return send(502, { error: 'bad_ai', reason: lastReason, preview: lastPreview })
     if (sawRateLimit) return send(429, { error: 'rate_limited' })
     return send(502, { error: 'ai_error', detail: `${lastStatus} ${lastDetail}`.trim() })
   },
