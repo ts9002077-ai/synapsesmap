@@ -104,8 +104,12 @@ export default function NotesGenerator({ onBack, onGenerated, file }) {
         setTo(end)
         setText(join(list, 1, end))
       }
-    } catch {
-      setError('I could not read that file. Try another one, or paste your notes.')
+        } catch (e) {
+      setError(
+        'I could not read that file: ' +
+          (e && e.message ? e.message : 'unknown problem') +
+          '. Try another one, or paste your notes.'
+      )
     }
     setReading(false)
   }
