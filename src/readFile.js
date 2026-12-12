@@ -33,10 +33,12 @@ export async function readPdfPages(file) {
     throw new Error('the PDF reader did not load (' + why(e) + ')')
   }
 
-  let doc
+  let task = null
+  let doc = null
   try {
     const data = new Uint8Array(await file.arrayBuffer())
-    doc = await pdfjs.getDocument({ data }).promise
+    task = pdfjs.getDocument({ data })
+    doc = await task.promise
   } catch (e) {
     throw new Error('the PDF could not be opened (' + why(e) + ')')
   }
@@ -64,7 +66,13 @@ export async function readPdfPages(file) {
   } catch (e) {
     throw new Error('reading the pages failed (' + why(e) + ')')
   } finally {
-    doc.destroy()
+    // Cleaning up is optional, so a failure here must never lose the text we already read
+    try {
+      if (task && typeof task.destroy === 'function') await task.destroy()
+      else if (doc && typeof doc.destroy === 'function') await doc.destroy()
+    } catch {
+      // ignore cleanup problems
+    }
   }
 
   return pages
