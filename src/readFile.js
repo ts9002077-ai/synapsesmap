@@ -57,6 +57,7 @@ export async function readPdfPages(file) {
       }
       pages.push(
         text
+          .replace(/[\uE000-\uF8FF\uFFFD]/g, '•')
           .replace(/[ \t]+/g, ' ')
           .replace(/ ?\n ?/g, '\n')
           .replace(/\n{3,}/g, '\n\n')
