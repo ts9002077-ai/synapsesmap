@@ -4,7 +4,7 @@ import { buildTopic } from './generator'
 import { fileKind, readPdfPages, readTextFile, MAX_FILE_MB } from './readFile'
 
 const MIN = 200
-const MAX = 6000
+const MAX = 10000
 
 const steps = [
   'Reading your notes...',
@@ -136,7 +136,7 @@ export default function NotesGenerator({ onBack, onGenerated, file }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code, text: clean }),
-        signal: AbortSignal.timeout(130000),
+        signal: AbortSignal.timeout(240000),
       })
 
       let data = null
@@ -290,7 +290,7 @@ export default function NotesGenerator({ onBack, onGenerated, file }) {
         {busy ? steps[step] : '✨ Generate'}
       </button>
 
-      {busy && <p style={{ fontSize: 13, opacity: 0.7 }}>This can take up to a minute. Please keep this page open.</p>}
+            {busy && <p style={{ fontSize: 13, opacity: 0.7 }}>This can take a few minutes for long notes. Please keep this page open.</p>}
       {error && <p style={{ color: '#f87171' }}>{error}</p>}
 
       <p style={{ fontSize: 12, opacity: 0.55, marginTop: 16 }}>

@@ -1,11 +1,11 @@
 const MODELS = [
   process.env.GEMINI_MODEL,
-  'gemini-3.8-flash',
   'gemini-3.5-flash',
+  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
 ].filter(Boolean)
 const MIN_CHARS = 200
-const MAX_CHARS = 6000
+const MAX_CHARS = 10000
 const LEVELS = ['easy', 'medium', 'hard']
 
 const SCHEMA = {
@@ -45,6 +45,7 @@ const SCHEMA = {
           question: { type: 'string' },
           options: { type: 'array', items: { type: 'string' } },
           answer: { type: 'integer' },
+          explain: { type: 'string' },
         },
         required: ['node', 'level', 'question', 'options', 'answer'],
       },
@@ -91,26 +92,43 @@ function toIndex(value) {
   return -1
 }
 
+// Longer notes get a bigger map and more questions
+function plan(length) {
+  if (length <= 6000) return { nodes: '8 to 10', top: '3 to 4', edges: '9 to 14', mcq: 10, written: 3 }
+  return { nodes: '12 to 15', top: '4 to 5', edges: '14 to 20', mcq: 15, written: 4 }
+}
+
 function buildPrompt(notes) {
-  return `You are helping a student turn study notes into an interactive concept map and quiz.
+  const p = plan(notes.length)
+
+  return `You are an expert teacher turning a student's study notes into an interactive concept map and quiz.
 
 Use ONLY facts that appear in the notes below. Do not add outside facts. Write everything in the same language as the notes.
+
+Quality matters more than quantity:
+- Concept labels are concrete terms taken from the notes, never vague words like "Introduction" or "Overview".
+- Each node "note" explains the concept in simple words and says why it matters or how it connects, using details from the notes (1 to 3 sentences).
+- Edges show real relationships (cause and effect, part of, leads to, example of) and flow from general to specific.
+- At least a third of the questions test understanding (why, how, compare, what would happen) and not only recall of a term.
+- Wrong options are believable mistakes a student might make, based on the notes. Never use "all of the above" or "none of the above".
+- Every mcq has a short "explain" sentence saying why the correct answer is right, based on the notes.
+- Written question keywords use short word stems so different word forms still match (for example "kitar" matches "kitaran" and "mengitar").
 
 Return ONE JSON object with these fields:
 - "title": short topic title, max 40 characters
 - "lang": "en" or "ms" (the language of the notes; use "en" if it is neither English nor Malay)
-- "summary": 5 to 7 short sentences summarising the notes
-- "nodes": a list of concepts. Each has "key" (like "n1"), "label" (concept name, max 28 characters), "note" (1 to 3 sentence explanation taken from the notes) and "importance" (1, 2 or 3)
+- "summary": 5 to 7 short sentences that together tell the main story of the notes
+- "nodes": a list of concepts. Each has "key" (like "n1"), "label" (concept name, max 28 characters), "note" and "importance" (1, 2 or 3)
 - "edges": a list of links, each with "from" and "to" node keys
-- "mcq": a list of multiple choice questions. Each has "node", "level", "question", "options" (exactly 4 strings) and "answer" (the number 0 to 3 of the correct option)
+- "mcq": a list of multiple choice questions. Each has "node", "level", "question", "options" (exactly 4 strings), "answer" (the number 0 to 3 of the correct option) and "explain"
 - "written": a list of written questions. Each has "node", "level", "question", "keywords" (a list of key points; each key point is a list of 1 to 4 lowercase words or short phrases), "need" (how many key points a passing answer must contain, at least 2) and "modelAnswer"
 
 Rules:
-- 8 to 10 nodes. Exactly one node has importance 3 (the main topic), 3 to 4 nodes have importance 2, the rest importance 1.
-- Edges show how concepts relate and flow from general to specific, or from cause to effect. Use 9 to 14 edges. Every node must have at least one edge. Never connect a node to itself.
-- 10 mcq questions with exactly one correct option. Vary the position of the correct answer. Wrong options must be plausible but clearly wrong according to the notes.
-- Levels are "easy", "medium" and "hard". Include at least 3 easy, 3 medium and 2 hard mcq questions.
-- 3 written questions: one "easy", one "medium", one "hard". Each has 3 to 5 key points.
+- ${p.nodes} nodes covering the main ideas of the whole text, not only the beginning. Exactly one node has importance 3 (the main topic), ${p.top} nodes have importance 2, the rest importance 1.
+- Use ${p.edges} edges. Every node must have at least one edge. Never connect a node to itself.
+- ${p.mcq} mcq questions with exactly one correct option. Vary the position of the correct answer.
+- Levels are "easy", "medium" and "hard". Roughly 40 percent easy, 40 percent medium and 20 percent hard, with at least 3 easy, 3 medium and 2 hard mcq questions.
+- ${p.written} written questions, including at least one "easy", one "medium" and one "hard". Each has 3 to 5 key points.
 - Every question's "node" must be one of the node keys. Together the questions must cover every node at least once.
 
 NOTES:
@@ -170,7 +188,7 @@ function validate(d) {
 
   const nodes = []
   const seen = new Set()
-  for (const n of d.nodes.slice(0, 14)) {
+  for (const n of d.nodes.slice(0, 20)) {
     const key = idOf(n && n.key)
     const label = str(n && n.label, 32)
     const note = str(n && n.note, 450)
@@ -181,7 +199,7 @@ function validate(d) {
   }
 
   const mcq = []
-  for (const q of d.mcq.slice(0, 14)) {
+  for (const q of d.mcq.slice(0, 22)) {
     const question = str(q && q.question, 300)
     const options = Array.isArray(q && q.options) ? q.options.map((o) => str(o, 200)) : []
     const answer = toIndex(q && q.answer)
@@ -196,12 +214,13 @@ function validate(d) {
       question,
       options,
       answer,
+      explain: str(q.explain, 300),
     })
   }
 
   const written = []
   const rawWritten = Array.isArray(d.written) ? d.written : []
-  for (const q of rawWritten.slice(0, 5)) {
+  for (const q of rawWritten.slice(0, 6)) {
     const question = str(q && q.question, 300)
     const modelAnswer = str(q && q.modelAnswer, 600)
     const node = idOf(q && q.node)
@@ -287,7 +306,7 @@ async function attempt(model, useSchema, key, prompt) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig }),
-      signal: AbortSignal.timeout(50000),
+      signal: AbortSignal.timeout(100000),
     })
   } catch {
     return { kind: 'net' }
@@ -347,7 +366,7 @@ export default {
     let lastPreview = ''
 
     for (const model of MODELS) {
-      if (Date.now() - started > 110000) {
+      if (Date.now() - started > 200000) {
         tried.push('stopped: taking too long')
         break
       }

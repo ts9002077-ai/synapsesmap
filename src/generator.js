@@ -1,9 +1,20 @@
-const GAP_X = 240
-const GAP_Y = 110
+const GAP_X = 56
+const ROW_GAP = 135
+const MAX_ROW = 1500
+
+// Same sizes the map uses for the three node sizes
+const PAD = { large: 36, medium: 26, small: 20 }
+const FONT = { large: 20, medium: 16, small: 14 }
 
 const WARNING = {
   en: '⚠️ AI-generated from your notes. Please check it against your source.',
   ms: '⚠️ Dijana oleh AI daripada nota anda. Sila semak dengan sumber anda.',
+}
+
+// Estimates how wide a node will be on screen, so neighbours never overlap
+function widthOf(node) {
+  const size = node.data.size || 'small'
+  return Math.round(node.data.label.length * FONT[size] * 0.66 + PAD[size] * 2 + 8)
 }
 
 // Works out which row each concept sits on. Links that point back (cycles) are ignored for the rows.
@@ -51,6 +62,57 @@ function rows(nodes, edges) {
   return level
 }
 
+// Places each row left to right using real widths, ordered to keep lines from crossing
+function place(nodes, edges, level) {
+  const width = {}
+  const parents = {}
+  nodes.forEach((n) => {
+    width[n.id] = widthOf(n)
+    parents[n.id] = []
+  })
+  edges.forEach((e) => parents[e.target].push(e.source))
+
+  const maxLevel = Math.max(...nodes.map((n) => level[n.id]))
+  const centerX = {}
+  let y = 0
+
+  for (let r = 0; r <= maxLevel; r++) {
+    const row = nodes.filter((n) => level[n.id] === r)
+    if (row.length === 0) continue
+
+    const score = (n) => {
+      const xs = parents[n.id].filter((p) => centerX[p] !== undefined).map((p) => centerX[p])
+      return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0
+    }
+    row.sort((a, b) => score(a) - score(b))
+
+    const lines = []
+    let line = []
+    let used = 0
+    row.forEach((n) => {
+      if (line.length && used + GAP_X + width[n.id] > MAX_ROW) {
+        lines.push(line)
+        line = []
+        used = 0
+      }
+      used += (line.length ? GAP_X : 0) + width[n.id]
+      line.push(n)
+    })
+    lines.push(line)
+
+    lines.forEach((ln) => {
+      const total = ln.reduce((s, n) => s + width[n.id], 0) + GAP_X * (ln.length - 1)
+      let x = -total / 2
+      ln.forEach((n) => {
+        n.position = { x: Math.round(x), y }
+        centerX[n.id] = x + width[n.id] / 2
+        x += width[n.id] + GAP_X
+      })
+      y += ROW_GAP
+    })
+  }
+}
+
 export function buildTopic(data) {
   const idOf = {}
   data.nodes.forEach((n, i) => {
@@ -80,18 +142,7 @@ export function buildTopic(data) {
   }))
 
   const level = rows(nodes, edges)
-  const byRow = {}
-  nodes.forEach((n) => {
-    const r = level[n.id]
-    if (!byRow[r]) byRow[r] = []
-    byRow[r].push(n)
-  })
-  Object.keys(byRow).forEach((r) => {
-    const list = byRow[r]
-    list.forEach((n, i) => {
-      n.position = { x: (i - (list.length - 1) / 2) * GAP_X, y: Number(r) * GAP_Y }
-    })
-  })
+  place(nodes, edges, level)
 
   const notes = {}
   data.nodes.forEach((n, i) => {
@@ -115,6 +166,7 @@ export function buildTopic(data) {
       question: q.question,
       options: q.options,
       answer: q.answer,
+      explain: q.explain || '',
     })),
     written: data.written.map((q) => ({
       nodeId: idOf[q.node],
