@@ -6,6 +6,7 @@ import SynapseNode from './SynapseNode'
 import SynapseEdge from './SynapseEdge'
 import NetworkComplete from './NetworkComplete'
 import ConceptList from './ConceptList'
+import { GENERATOR_ON } from './config'
 import BadgePop from './BadgePop'
 import DemoBar from './DemoBar'
 import CameraFollow from './CameraFollow'
@@ -464,7 +465,7 @@ function App() {
         >
           <UploadPanel
             topics={topics}
-            onGenerated={addGenerated}
+            onGenerated={GENERATOR_ON ? addGenerated : undefined}
             onDone={(id) => {
               changeTopic(id)
               setStarted(true)
