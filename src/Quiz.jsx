@@ -455,6 +455,11 @@ export default function Quiz({ topic, t, lit, onLight, onAnswer, onReset, onPerf
                   }}
                 >
                   {picked === q.answer ? '✅ ' + t.correct : '❌ ' + t.wrong}
+                  {q.explain ? (
+                    <span style={{ display: 'block', fontWeight: 400, color: 'white', opacity: 0.85, marginTop: 4 }}>
+                      {q.explain}
+                    </span>
+                  ) : null}
                 </p>
                 <button className="lift" onClick={next} style={mainBtn}>
                   {isLast ? t.seeResults : t.next}
