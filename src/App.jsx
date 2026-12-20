@@ -17,6 +17,7 @@ import Splash from './Splash'
 import NeuralBackground from './NeuralBackground'
 import Quiz from './Quiz'
 import VoiceSwitch from './VoiceSwitch'
+import ThemeToggle from './ThemeToggle'
 import { DiagramImage, PeopleDiagram } from './Diagrams'
 import { playReaction, playSwitch, playNetwork, playChime } from './sounds'
 import { topics } from './topics'
@@ -453,6 +454,9 @@ function App() {
         }}
       >
         <NeuralBackground />
+                <div style={{ position: 'absolute', top: 14, right: 14, zIndex: 5 }}>
+          <ThemeToggle />
+        </div>
         <div
           style={{
             width: 460,
@@ -510,7 +514,10 @@ function App() {
           }}
         >
           {topicSelect}
-          <VoiceSwitch voice={voice} onChange={changeVoice} t={t} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ThemeToggle />
+            <VoiceSwitch voice={voice} onChange={changeVoice} t={t} />
+          </div>
           {tab !== 'map' && (
             <div style={{ whiteSpace: 'nowrap', fontWeight: 600, color: theme.glow }}>
               ⚡ {score}
@@ -602,7 +609,10 @@ function App() {
             }}
           >
             <span style={{ fontSize: 13, opacity: 0.7 }}>🎙️ {t.voice}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ThemeToggle />
             <VoiceSwitch voice={voice} onChange={changeVoice} t={t} />
+          </div>
           </div>
         </div>
 
