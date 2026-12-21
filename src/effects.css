@@ -119,10 +119,29 @@ textarea, select, input {
   86% { opacity: 1; transform: translateY(0) scale(1); }
   100% { opacity: 0; transform: translateY(-24px) scale(0.95); }
 }
+/* ---------- Light mode ---------- */
 html.light {
   filter: invert(1) hue-rotate(180deg);
 }
 
-html.light img:not([src*="logo"]) {
-  filter: invert(1) hue-rotate(180deg);
+/* Flip these back so their real colours show:
+   photos, purple buttons and tabs, gradient tiles and bars,
+   lit nodes, glowing lines and sparks */
+html.light img:not([src*="logo"]),
+html.light video,
+html.light [style*="background: rgb(124, 92, 255)"],
+html.light [style*="background-color: rgb(124, 92, 255)"],
+html.light [style*="rgb(59, 47, 143)"],
+html.light [style*="rgb(124, 92, 255), rgb(56, 189, 248)"],
+html.light [style*="rgb(56, 189, 248), rgb(124, 92, 255)"],
+html.light [style*="background: rgb(250, 204, 21)"],
+html.light [style*="stroke: rgb(250, 204, 21)"],
+html.light [fill="#facc15"] {
+  filter: invert(1) hue-rotate(180deg) !important;
+}
+
+/* Yellow text is hard to read on white, so show it as dark amber */
+html.light [style*="color: rgb(250, 204, 21)"] {
+  filter: invert(1) hue-rotate(180deg) !important;
+  color: #b45309 !important;
 }
